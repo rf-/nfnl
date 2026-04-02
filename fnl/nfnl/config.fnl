@@ -124,8 +124,50 @@
         t path
         (core.get-in default-cfg path)))))
 
+(local denied {})
+
 (fn M.config-file-path? [path]
   (= config-file-name (fs.filename path)))
+
+(fn prompt-trust [config-file-path]
+  "Prompt the user to trust the given config file. Returns the file content
+  string if the user trusts the file, nil otherwise. Used on Neovim 0.12+ where
+  vim.secure.read no longer prompts automatically."
+  (let [choice (vim.fn.confirm
+                 (.. "nfnl wants to load " config-file-path "\nTrust this file?")
+                 "&Yes\n&No\n&View"
+                 2)]
+    (if
+      (= choice 1)
+      (do
+        (vim.secure.trust {:action :allow :path config-file-path})
+        (core.slurp config-file-path))
+
+      (= choice 3)
+      (do
+        (vim.cmd (.. "edit " (vim.fn.fnameescape config-file-path)))
+        nil)
+
+      ;; No or dialog closed.
+      (do
+        (tset denied config-file-path true)
+        nil))))
+
+(fn read-config [config-file-path]
+  "Read a config file, prompting the user to trust it if needed. Returns the
+  file content string if trusted, nil otherwise.
+
+  On Neovim < 0.12, vim.secure.read prompts the user itself so we use it
+  directly. On 0.12+ the prompt was removed so vim.secure.read returns nil
+  silently for untrusted files and we show our own prompt."
+  (if (. denied config-file-path)
+    nil
+
+    (>= (. (vim.version) :minor) 12)
+    (or (vim.secure.read config-file-path)
+        (prompt-trust config-file-path))
+
+    (vim.secure.read config-file-path)))
 
 (fn M.find-and-load [dir]
   "Attempt to find and load the .nfnl.fnl config file relative to the given dir.
@@ -137,7 +179,7 @@
     (let [config-file-path (M.find dir)]
       (when config-file-path
         (let [root-dir (fs.basename config-file-path)
-              config-source (vim.secure.read config-file-path)
+              config-source (read-config config-file-path)
 
               (ok config)
               (if

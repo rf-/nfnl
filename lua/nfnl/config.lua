@@ -63,16 +63,39 @@ M["cfg-fn"] = function(t, opts)
   end
   return _14_
 end
+local denied = {}
 M["config-file-path?"] = function(path)
   return (config_file_name == fs.filename(path))
 end
+local function prompt_trust(config_file_path)
+  local choice = vim.fn.confirm(("nfnl wants to load " .. config_file_path .. "\nTrust this file?"), "&Yes\n&No\n&View", 2)
+  if (choice == 1) then
+    vim.secure.trust({action = "allow", path = config_file_path})
+    return core.slurp(config_file_path)
+  elseif (choice == 3) then
+    vim.cmd(("edit " .. vim.fn.fnameescape(config_file_path)))
+    return nil
+  else
+    denied[config_file_path] = true
+    return nil
+  end
+end
+local function read_config(config_file_path)
+  if denied[config_file_path] then
+    return nil
+  elseif (vim.version().minor >= 12) then
+    return (vim.secure.read(config_file_path) or prompt_trust(config_file_path))
+  else
+    return vim.secure.read(config_file_path)
+  end
+end
 M["find-and-load"] = function(dir)
-  local _15_
+  local _17_
   do
     local config_file_path = M.find(dir)
     if config_file_path then
       local root_dir = fs.basename(config_file_path)
-      local config_source = vim.secure.read(config_file_path)
+      local config_source = read_config(config_file_path)
       local ok, config
       if core["nil?"](config_source) then
         ok, config = false, (config_file_path .. " is not trusted, refusing to compile.")
@@ -82,14 +105,14 @@ M["find-and-load"] = function(dir)
         ok, config = pcall(fennel.eval, config_source, {filename = config_file_path})
       end
       if ok then
-        _15_ = {config = config, ["root-dir"] = root_dir, cfg = M["cfg-fn"](config, {["root-dir"] = root_dir})}
+        _17_ = {config = config, ["root-dir"] = root_dir, cfg = M["cfg-fn"](config, {["root-dir"] = root_dir})}
       else
-        _15_ = notify.error(config)
+        _17_ = notify.error(config)
       end
     else
-      _15_ = nil
+      _17_ = nil
     end
   end
-  return (_15_ or {})
+  return (_17_ or {})
 end
 return M
