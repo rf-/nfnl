@@ -129,13 +129,23 @@
 (fn M.config-file-path? [path]
   (= config-file-name (fs.filename path)))
 
-(fn prompt-trust [config-file-path]
+(fn file-trusted? [path]
+  (let [file-path (vim.fs.abspath path)
+        file-contents (core.slurp file-path)]
+    (when (not (core.nil? file-contents))
+      (let [file-sha (vim.fn.sha256 file-contents)
+            trust-path (fs.join-path [(vim.fn.stdpath "state") "trust"])
+            trust-lines (str.split (core.slurp trust-path) "\n")
+            trust-pattern (.. file-sha " " file-path)]
+        (core.contains? trust-lines trust-pattern)))))
+
+(fn secure-read-prompt [config-file-path]
   "Prompt the user to trust the given config file. Returns the file content
   string if the user trusts the file, nil otherwise. Used on Neovim 0.12+ where
-  vim.secure.read no longer prompts automatically."
+  vim.secure.read no longer has an allow option."
   (let [choice (vim.fn.confirm
                  (.. "nfnl wants to load " config-file-path "\nTrust this file?")
-                 "&Yes\n&No\n&View"
+                 "&yes\n&no\n&view"
                  2)]
     (if
       (= choice 1)
@@ -145,28 +155,34 @@
 
       (= choice 3)
       (do
-        (vim.cmd (.. "edit " (vim.fn.fnameescape config-file-path)))
-        nil)
+        (notify.warn (.. "Contents of " config-file-path ":"))
+        (core.println (core.slurp config-file-path))
+        (secure-read-prompt config-file-path))
 
       ;; No or dialog closed.
       (do
         (tset denied config-file-path true)
         nil))))
 
+(fn secure-read [config-file-path]
+  "Custom implementation of vim.secure.read with better ergonomics."
+  (if (. denied config-file-path)
+    nil
+
+    (file-trusted? config-file-path)
+    (core.slurp config-file-path)
+
+    (secure-read-prompt config-file-path)))
+
 (fn read-config [config-file-path]
   "Read a config file, prompting the user to trust it if needed. Returns the
   file content string if trusted, nil otherwise.
 
-  On Neovim < 0.12, vim.secure.read prompts the user itself so we use it
-  directly. On 0.12+ the prompt was removed so vim.secure.read returns nil
-  silently for untrusted files and we show our own prompt."
-  (if (. denied config-file-path)
-    nil
-
-    (>= (. (vim.version) :minor) 12)
-    (or (vim.secure.read config-file-path)
-        (prompt-trust config-file-path))
-
+  On Neovim < 0.12, we use the vim.secure.read prompt directly. On 0.12+ the
+  allow option was removed, so we check the trust state ourselves and show our
+  own prompt."
+  (if (>= (. (vim.version) :minor) 12)
+    (secure-read config-file-path)
     (vim.secure.read config-file-path)))
 
 (fn M.find-and-load [dir]

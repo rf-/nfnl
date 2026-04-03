@@ -67,30 +67,51 @@ local denied = {}
 M["config-file-path?"] = function(path)
   return (config_file_name == fs.filename(path))
 end
-local function prompt_trust(config_file_path)
-  local choice = vim.fn.confirm(("nfnl wants to load " .. config_file_path .. "\nTrust this file?"), "&Yes\n&No\n&View", 2)
+local function file_trusted_3f(path)
+  local file_path = vim.fs.abspath(path)
+  local file_contents = core.slurp(file_path)
+  if not core["nil?"](file_contents) then
+    local file_sha = vim.fn.sha256(file_contents)
+    local trust_path = fs["join-path"]({vim.fn.stdpath("state"), "trust"})
+    local trust_lines = str.split(core.slurp(trust_path), "\n")
+    local trust_pattern = (file_sha .. " " .. file_path)
+    return core["contains?"](trust_lines, trust_pattern)
+  else
+    return nil
+  end
+end
+local function secure_read_prompt(config_file_path)
+  local choice = vim.fn.confirm(("nfnl wants to load " .. config_file_path .. "\nTrust this file?"), "&yes\n&no\n&view", 2)
   if (choice == 1) then
     vim.secure.trust({action = "allow", path = config_file_path})
     return core.slurp(config_file_path)
   elseif (choice == 3) then
-    vim.cmd(("edit " .. vim.fn.fnameescape(config_file_path)))
-    return nil
+    notify.warn(("Contents of " .. config_file_path .. ":"))
+    core.println(core.slurp(config_file_path))
+    return secure_read_prompt(config_file_path)
   else
     denied[config_file_path] = true
     return nil
   end
 end
-local function read_config(config_file_path)
+local function secure_read(config_file_path)
   if denied[config_file_path] then
     return nil
-  elseif (vim.version().minor >= 12) then
-    return (vim.secure.read(config_file_path) or prompt_trust(config_file_path))
+  elseif file_trusted_3f(config_file_path) then
+    return core.slurp(config_file_path)
+  else
+    return secure_read_prompt(config_file_path)
+  end
+end
+local function read_config(config_file_path)
+  if (vim.version().minor >= 12) then
+    return secure_read(config_file_path)
   else
     return vim.secure.read(config_file_path)
   end
 end
 M["find-and-load"] = function(dir)
-  local _17_
+  local _19_
   do
     local config_file_path = M.find(dir)
     if config_file_path then
@@ -105,14 +126,14 @@ M["find-and-load"] = function(dir)
         ok, config = pcall(fennel.eval, config_source, {filename = config_file_path})
       end
       if ok then
-        _17_ = {config = config, ["root-dir"] = root_dir, cfg = M["cfg-fn"](config, {["root-dir"] = root_dir})}
+        _19_ = {config = config, ["root-dir"] = root_dir, cfg = M["cfg-fn"](config, {["root-dir"] = root_dir})}
       else
-        _17_ = notify.error(config)
+        _19_ = notify.error(config)
       end
     else
-      _17_ = nil
+      _19_ = nil
     end
   end
-  return (_17_ or {})
+  return (_19_ or {})
 end
 return M
